@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <title>Couple Watch Party ❤️</title>
+    <style>
+      body {
+        background: #111;
+        color: white;
+        text-align: center;
+        font-family: sans-serif;
+      }
+      video {
+        width: 45%;
+        margin: 5px;
+        border-radius: 10px;
+      }
+      input,
+      button {
+        padding: 10px;
+        margin: 5px;
+      }
+    </style>
+  </head>
+  <body>
+    <h2>🎬 Watch Together</h2>
+
+    <input id="url" placeholder="Video URL (mp4)" size="40" />
+    <button onclick="loadVideo()">Load</button>
+
+    <br />
+    <video id="movie" controls></video>
+
+    <h2>📹 Video Call</h2>
+    <video id="me" autoplay muted></video>
+    <video id="partner" autoplay></video>
+
+    <br />
+    <button onclick="shareScreen()">🖥️ Share Screen</button>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+      const socket = io();
+      const movie = document.getElementById("movie");
+
+      function loadVideo() {
+        movie.src = url.value;
+        movie.play();
+      }
+
+      movie.onplay = sync;
+      movie.onpause = sync;
+      movie.onseeked = sync;
+
+      function sync() {
+        socket.emit("video", {
+          time: movie.currentTime,
+          playing: !movie.paused,
+        });
+      }
+
+      socket.on("sync", (s) => {
+        movie.currentTime = s.time;
+        s.playing ? movie.play() : movie.pause();
+      });
+
+      /* ===== VIDEO CALL ===== */
+      let pc = new RTCPeerConnection();
+      const me = document.getElementById("me");
+      const partner = document.getElementById("partner");
+
+      navigator.mediaDevices
+        .getUserMedia({ video: true, audio: true })
+        .then((stream) => {
+          me.srcObject = stream;
+          stream.getTracks().forEach((t) => pc.addTrack(t, stream));
+        });
+
+      pc.ontrack = (e) => (partner.srcObject = e.streams[0]);
+      pc.onicecandidate = (e) =>
+        e.candidate && socket.emit("signal", e.candidate);
+
+      socket.on("signal", async (data) => {
+        if (data.candidate) await pc.addIceCandidate(data);
+        else if (data.sdp) {
+          await pc.setRemoteDescription(data);
+          if (data.type === "offer") {
+            const ans = await pc.createAnswer();
+            await pc.setLocalDescription(ans);
+            socket.emit("signal", ans);
+          }
+        }
+      });
+
+      (async () => {
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        socket.emit("signal", offer);
+      })();
+
+      /* ===== SCREEN SHARE ===== */
+      function shareScreen() {
+        navigator.mediaDevices
+          .getDisplayMedia({ video: true })
+          .then((stream) => {
+            const track = stream.getVideoTracks()[0];
+            const sender = pc
+              .getSenders()
+              .find((s) => s.track.kind === "video");
+            sender.replaceTrack(track);
+          });
+      }
+    </script>
+  </body>
+</html>
